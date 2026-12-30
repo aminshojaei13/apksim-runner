@@ -71,7 +71,7 @@ Run unit tests with:
 ./gradlew test
 ```
 
-## Install in Android Studio (for you and friends)
+## Install in Android Studio
 
 1. Download or copy `build/distributions/apksim-runner-<version>.zip`.
 2. Open Android Studio.
