@@ -1,0 +1,24 @@
+<idea-plugin>
+    <id>com.github.aminshojaei13.apksimrunner</id>
+    <name>apksim Runner</name>
+    <vendor url="https://github.com/aminshojaei13/apksim-runner">aminshojaei13</vendor>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService
+            serviceImplementation="com.github.aminshojaei13.apksimrunner.settings.ApksimSettingsState"/>
+
+        <applicationConfigurable
+            parentId="tools"
+            instance="com.github.aminshojaei13.apksimrunner.settings.ApksimSettingsConfigurable"
+            id="com.github.aminshojaei13.apksimrunner.settings"
+            displayName="apksim Runner"/>
+
+        <toolWindow
+            id="apksim"
+            anchor="right"
+            icon="/icons/apksim.svg"
+            factoryClass="com.github.aminshojaei13.apksimrunner.ui.ApksimToolWindowFactory"/>
+    </extensions>
+</idea-plugin>
