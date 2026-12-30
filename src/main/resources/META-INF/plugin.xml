@@ -9,6 +9,9 @@
         <applicationService
             serviceImplementation="com.github.aminshojaei13.apksimrunner.settings.ApksimSettingsState"/>
 
+        <projectService
+            serviceImplementation="com.github.aminshojaei13.apksimrunner.settings.ApksimProjectState"/>
+
         <applicationConfigurable
             parentId="tools"
             instance="com.github.aminshojaei13.apksimrunner.settings.ApksimSettingsConfigurable"

@@ -45,6 +45,43 @@ class ApkLocatorTest {
         assertEquals(root, ApkLocator.findGradleRoot(root, HostOs.MAC))
     }
 
+    @Test
+    fun `finds exact apk for selected flavored variant without mixing flavors`() {
+        val root = tempDir.root.toPath()
+        val bazaarDebug = createFile(root.resolve("app/build/outputs/apk/bazaar/debug/app-bazaar-debug.apk"))
+        val myketDebug = createFile(root.resolve("app/build/outputs/apk/myket/debug/app-myket-debug.apk"))
+        val myketRelease = createFile(root.resolve("app/build/outputs/apk/myket/release/app-myket-release.apk"))
+        createFile(root.resolve("app/build/outputs/apk/androidTest/myket/debug/app-myket-debug-androidTest.apk"))
+
+        val bazaarVariant = BuildVariant.fromName("app", "bazaarDebug", listOf("bazaar"), "debug")
+        val myketDebugVariant = BuildVariant.fromName("app", "myketDebug", listOf("myket"), "debug")
+        val myketReleaseVariant = BuildVariant.fromName("app", "myketRelease", listOf("myket"), "release")
+
+        assertEquals(
+            listOf(bazaarDebug.toAbsolutePath().normalize()),
+            ApkLocator.findApksForVariant(root, bazaarVariant).map { it.toAbsolutePath().normalize() }
+        )
+        assertEquals(
+            listOf(myketDebug.toAbsolutePath().normalize()),
+            ApkLocator.findApksForVariant(root, myketDebugVariant).map { it.toAbsolutePath().normalize() }
+        )
+        assertEquals(
+            listOf(myketRelease.toAbsolutePath().normalize()),
+            ApkLocator.findApksForVariant(root, myketReleaseVariant).map { it.toAbsolutePath().normalize() }
+        )
+    }
+
+    @Test
+    fun `finds exact apk for multi-dimension variant and prefers signed over unsigned`() {
+        val root = tempDir.root.toPath()
+        createFile(root.resolve("app/build/outputs/apk/freeProd/release/app-free-prod-release-unsigned.apk"))
+        val signed = createFile(root.resolve("app/build/outputs/apk/freeProd/release/app-free-prod-release.apk"))
+
+        val variant = BuildVariant.fromName("app", "freeProdRelease", listOf("free", "prod"), "release")
+        val found = ApkLocator.findApksForVariant(root, variant).map { it.toAbsolutePath().normalize() }
+        assertEquals(signed.toAbsolutePath().normalize(), found.first())
+    }
+
     private fun createFile(path: Path): Path {
         Files.createDirectories(path.parent)
         Files.writeString(path, "apk")

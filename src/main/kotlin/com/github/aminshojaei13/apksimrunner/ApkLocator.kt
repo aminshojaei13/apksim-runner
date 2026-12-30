@@ -13,6 +13,78 @@ object ApkLocator {
     private val SKIP_DIRS = setOf(".git", ".gradle", ".idea", ".intellijPlatform", "src", "node_modules")
 
     /**
+     * Locates APKs generated for a specific [BuildVariant] (flavor + build type).
+     *
+     * Checks `<module>/build/outputs/apk/<flavorDir>/<buildType>/` first (standard AGP layout),
+     * then scans `<module>/build/outputs/apk/` for matching variant directories or filenames
+     * (handles multi-dimension flavors regardless of whether they're flattened or nested).
+     */
+    fun findApksForVariant(gradleRoot: Path, variant: BuildVariant): List<Path> {
+        if (!Files.isDirectory(gradleRoot)) return emptyList()
+
+        val moduleDir = if (variant.module.isBlank()) {
+            gradleRoot
+        } else {
+            gradleRoot.resolve(variant.module.replace(':', '/'))
+        }
+        val apkRoot = moduleDir.resolve("build/outputs/apk")
+        if (!Files.isDirectory(apkRoot)) return emptyList()
+
+        val candidates = mutableListOf<Path>()
+
+        // 1. Direct AGP output directory check.
+        val directDir = if (variant.flavorDir.isNotBlank()) {
+            apkRoot.resolve(variant.flavorDir).resolve(variant.buildType)
+        } else {
+            apkRoot.resolve(variant.buildType)
+        }
+        collectApksInDir(directDir, candidates)
+
+        // 2. Fallback scan under `<module>/build/outputs/apk/` matching variant flavorDir + buildType.
+        val targetFlavorLower = variant.flavorDir.lowercase()
+        val targetBuildTypeLower = variant.buildType.lowercase()
+        val targetVariantNameLower = variant.name.lowercase()
+        val flavorPartsLower = variant.flavors.map { it.lowercase() }.filter { it.isNotEmpty() }
+
+        runCatching {
+            Files.walk(apkRoot, 6).use { stream ->
+                stream
+                    .filter { path ->
+                        if (!Files.isRegularFile(path)) return@filter false
+                        if (!path.extension.equals("apk", ignoreCase = true)) return@filter false
+                        val rel = apkRoot.relativize(path)
+                        val segments = (0 until rel.nameCount).map { rel.getName(it).toString().lowercase() }
+                        val fileName = segments.lastOrNull().orEmpty()
+                        if (segments.any { it == "androidtest" } || fileName.contains("androidtest")) return@filter false
+
+                        val dirSegments = segments.dropLast(1)
+                        val hasBuildType = dirSegments.any { it == targetBuildTypeLower }
+                        if (!hasBuildType) return@filter false
+
+                        if (targetFlavorLower.isEmpty()) {
+                            dirSegments.size == 1 && dirSegments.first() == targetBuildTypeLower
+                        } else {
+                            val dirJoined = dirSegments.filterNot { it == targetBuildTypeLower }.joinToString("")
+                            val matchesDir = dirJoined == targetFlavorLower
+                            val matchesParts = flavorPartsLower.isNotEmpty() && flavorPartsLower.all { part ->
+                                dirSegments.any { it.contains(part) }
+                            }
+                            val matchesVariantName = fileName.contains(targetVariantNameLower)
+                            matchesDir || matchesParts || matchesVariantName
+                        }
+                    }
+                    .forEach { path ->
+                        if (path !in candidates) {
+                            candidates.add(path)
+                        }
+                    }
+            }
+        }
+
+        return sortCandidates(gradleRoot, candidates)
+    }
+
+    /**
      * Returns candidate debug APKs ordered from most likely to least likely:
      * 1. `*.apk` in `app/build/outputs/apk/debug/`
      * 2. `*.apk` in any other `<module>/build/outputs/apk/debug/` or `<module>/build/outputs/apk/<flavor>/debug/`
@@ -49,13 +121,16 @@ object ApkLocator {
             }
         }
 
-        return candidates.distinctBy { it.toAbsolutePath().normalize() }.sortedWith(
-            compareByDescending<Path> { isAppModule(projectDir, it) }
+        return sortCandidates(projectDir, candidates)
+    }
+
+    private fun sortCandidates(baseDir: Path, candidates: List<Path>): List<Path> =
+        candidates.distinctBy { it.toAbsolutePath().normalize() }.sortedWith(
+            compareByDescending<Path> { isAppModule(baseDir, it) }
                 .thenByDescending { !it.name.contains("unaligned", ignoreCase = true) }
                 .thenByDescending { !it.name.contains("unsigned", ignoreCase = true) }
                 .thenByDescending { runCatching { it.getLastModifiedTime().toMillis() }.getOrDefault(0L) }
         )
-    }
 
     /**
      * Finds the directory containing the Gradle wrapper (`gradlew` / `gradlew.bat`).

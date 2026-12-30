@@ -53,7 +53,8 @@ intellijPlatform {
             Integrates the local <b>apksim</b> CLI simulator directly into Android Studio.<br/>
             <ul>
               <li>Lists available <code>apksim</code> device skins and built-in device profiles.</li>
-              <li>Runs <code>./gradlew assembleDebug</code> asynchronously, locates the generated debug APK, and launches it on the selected device.</li>
+              <li>Automatically discovers all Android build variants (flavors &times; build types) from Gradle files or via Gradle task sync.</li>
+              <li>Builds the selected variant asynchronously, locates its exact APK, and launches it on the selected device.</li>
               <li>Streams build and CLI output cleanly inside a compact Tool Window.</li>
               <li>Cross-platform executable resolution (macOS Homebrew, Linux, Windows) with a configurable binary override in Settings.</li>
             </ul>

@@ -66,7 +66,7 @@ class ApksimSettingsConfigurable : SearchableConfigurable {
         }
 
         val taskField = JBTextField().apply {
-            emptyText.text = "assembleDebug"
+            emptyText.text = "Leave blank to use selected build variant"
         }
         gradleTaskField = taskField
 
@@ -89,7 +89,7 @@ class ApksimSettingsConfigurable : SearchableConfigurable {
             .addLabeledComponent(JBLabel("apksim executable:"), execRow, 1, false)
             .addComponentToRightColumn(statusPanel, 2)
             .addSeparator(8)
-            .addLabeledComponent(JBLabel("Gradle task:"), taskField, 1, false)
+            .addLabeledComponent(JBLabel("Gradle task override:"), taskField, 1, false)
             .addLabeledComponent(JBLabel("Window mode (--window):"), winCombo, 1, false)
             .addLabeledComponent(JBLabel("Extra launch arguments:"), argsField, 1, false)
             .addComponentToRightColumn(avdsBox, 4)
@@ -131,7 +131,7 @@ class ApksimSettingsConfigurable : SearchableConfigurable {
     override fun isModified(): Boolean {
         val state = ApksimSettingsState.getInstance().state
         return executableField?.text?.trim().orEmpty() != state.apksimExecutablePath ||
-            gradleTaskField?.text?.trim().orEmpty().ifEmpty { "assembleDebug" } != state.gradleTask ||
+            gradleTaskField?.text?.trim().orEmpty() != state.gradleTask ||
             (windowModeCombo?.selectedItem as? String ?: ApksimCliClient.WINDOW_MODE_AUTO) != state.windowMode ||
             extraArgsField?.text?.trim().orEmpty() != state.extraLaunchArgs ||
             (checkAvdsCheckBox?.isSelected ?: true) != state.checkAvdsOnRefresh
@@ -140,7 +140,7 @@ class ApksimSettingsConfigurable : SearchableConfigurable {
     override fun apply() {
         val state = ApksimSettingsState.getInstance().state
         state.apksimExecutablePath = executableField?.text?.trim().orEmpty()
-        state.gradleTask = gradleTaskField?.text?.trim().orEmpty().ifEmpty { "assembleDebug" }
+        state.gradleTask = gradleTaskField?.text?.trim().orEmpty()
         state.windowMode = (windowModeCombo?.selectedItem as? String) ?: ApksimCliClient.WINDOW_MODE_AUTO
         state.extraLaunchArgs = extraArgsField?.text?.trim().orEmpty()
         state.checkAvdsOnRefresh = checkAvdsCheckBox?.isSelected ?: true

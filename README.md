@@ -5,16 +5,18 @@ A minimal Android Studio / IntelliJ Platform plugin (Kotlin + Gradle) that integ
 ## Features
 
 - **Compact `apksim` Tool Window** (right sidebar):
-  - Device dropdown populated from `apksim skin list --json` plus built-in device profiles (`phone`, `foldable`, `tablet`, `desktop`, `tv`).
-  - **Refresh** button to reload the device list (and optionally inspect registered AVDs via `apksim avd list`).
-  - **Build & Run on apksim** button that runs `./gradlew assembleDebug` (or `gradlew.bat` on Windows), finds the generated debug APK, and launches it on the selected device via `apksim`.
+  - **Device** dropdown populated from `apksim skin list --json` plus built-in device profiles (`phone`, `foldable`, `tablet`, `desktop`, `tv`).
+  - **Variant** dropdown that automatically discovers all build variants (flavors × build types, e.g. `bazaarDebug`, `myketRelease`, `freeProdStaging`, or `debug`/`release`) from `build.gradle(.kts)` — remembered per project.
+  - **Sync from Gradle** button next to the Variant dropdown to query `./gradlew :<module>:tasks --group=build` for dynamic variants (e.g. from convention plugins or `build-logic`).
+  - **Refresh** button to reload the device list and build variants (and optionally inspect registered AVDs via `apksim avd list`).
+  - **Build & Run on apksim** button that builds the selected variant (`:<module>:assemble<Variant>`), finds the exact matching APK for that flavor/build type, and launches it on the selected device via `apksim`.
   - **Stop** button to cancel a running build or stop the launched simulator process.
   - Live scrollable output/log console showing progress, commands, and errors cleanly.
 - **Non-blocking execution**: all Gradle and `apksim` CLI calls run asynchronously off the EDT.
 - **Cross-platform executable lookup**: checks your explicit override first, then `PATH`, then well-known install locations including macOS Homebrew (`/opt/homebrew/bin/apksim`, `/usr/local/bin/apksim`), Linux (`~/.local/bin/apksim`, `/usr/local/bin/apksim`, Linuxbrew, Snap), and Windows (`%LOCALAPPDATA%\apksim\...`, Scoop, `Program Files`).
 - **Settings panel** (`Settings → Tools → apksim Runner`):
   - Override the `apksim` binary path with a **Test / Detect** button.
-  - Configure the Gradle task (default: `assembleDebug`).
+  - Optional Gradle task override (leave blank to use the selected build variant).
   - Choose `--window` mode (`auto` passes `--window front` on macOS so the simulator window opens immediately instead of staying in the menu bar).
   - Add optional extra `apksim` launch flags (e.g. `--appearance dark --fresh`).
 
@@ -54,7 +56,7 @@ On Windows:
 The installable archive is generated under:
 
 ```text
-build/distributions/apksim-runner-1.0.0.zip
+build/distributions/apksim-runner-1.1.0.zip
 ```
 
 To build faster against an existing local Android Studio installation (without downloading the IntelliJ Platform SDK):

@@ -81,4 +81,40 @@ class GradleBuildRunner(
         // Track completion only via process.waitFor(); reader thread is daemon and joins when caller waits.
         return process
     }
+
+    /**
+     * Runs a Gradle command (e.g. `:app:tasks --group=build`) and captures its combined output.
+     * Blocks until completion or timeout; must be called off the EDT.
+     */
+    fun runAndCapture(
+        gradleRoot: Path,
+        taskArgs: List<String>,
+        timeoutSeconds: Long = 120,
+        onNote: (String) -> Unit = {}
+    ): CommandResult {
+        val output = StringBuilder()
+        val process = startBuild(
+            gradleRoot = gradleRoot,
+            taskArgs = taskArgs,
+            onNote = onNote,
+            onLine = { line ->
+                synchronized(output) {
+                    output.appendLine(line)
+                }
+            }
+        )
+        val finished = process.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            throw ApksimCliException("Gradle command timed out after ${timeoutSeconds}s.")
+        }
+        // Brief pause for daemon reader to flush final buffered lines.
+        Thread.sleep(100)
+        val text = synchronized(output) { output.toString() }
+        return CommandResult(
+            exitCode = process.exitValue(),
+            stdout = text,
+            stderr = ""
+        )
+    }
 }

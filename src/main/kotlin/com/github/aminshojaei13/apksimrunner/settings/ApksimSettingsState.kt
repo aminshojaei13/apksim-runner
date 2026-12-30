@@ -17,8 +17,8 @@ class ApksimSettingsState : PersistentStateComponent<ApksimSettingsState.State> 
     data class State(
         /** Optional explicit path to the `apksim` binary. Blank means auto-detect. */
         var apksimExecutablePath: String = "",
-        /** Gradle task(s) invoked before launching the APK. */
-        var gradleTask: String = "assembleDebug",
+        /** Optional Gradle task override. Blank uses the variant selected in the Tool Window. */
+        var gradleTask: String = "",
         /** Window mode passed via `--window` (`auto` passes `front` on macOS). */
         var windowMode: String = ApksimCliClient.WINDOW_MODE_AUTO,
         /** Extra CLI flags passed to `apksim` when launching an APK. */
