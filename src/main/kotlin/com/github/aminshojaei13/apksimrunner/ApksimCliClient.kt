@@ -149,6 +149,8 @@ class ApksimCliClient(
         workingDir: Path,
         windowMode: String,
         extraArgs: String,
+        ownerLabel: String? = null,
+        threadName: String = "apksim-output-reader",
         onCommandLine: (String) -> Unit,
         onLine: (String) -> Unit
     ): Process {
@@ -161,6 +163,9 @@ class ApksimCliClient(
 
         val env = builder.environment()
         env.putAll(resolver.augmentedEnvironment(env))
+        if (!ownerLabel.isNullOrBlank() && env["APKSIM_OWNER"].isNullOrBlank()) {
+            env["APKSIM_OWNER"] = ownerLabel
+        }
 
         val process = builder.start()
         Thread({
@@ -171,7 +176,7 @@ class ApksimCliClient(
             } catch (_: Throwable) {
                 // Stream closed on process termination.
             }
-        }, "apksim-output-reader").apply {
+        }, threadName).apply {
             isDaemon = true
             start()
         }

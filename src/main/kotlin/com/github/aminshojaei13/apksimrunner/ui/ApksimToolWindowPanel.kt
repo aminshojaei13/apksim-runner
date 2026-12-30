@@ -29,16 +29,30 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.BoxLayout
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.SwingConstants
 
 class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
+
+    private class RunningSession(
+        val id: Int,
+        val device: ApksimDevice,
+        val variantLabel: String,
+        val process: Process,
+        val stopRequested: AtomicBoolean = AtomicBoolean(false)
+    ) {
+        val shortLabel: String get() = "#$id $variantLabel on ${device.title}"
+    }
 
     private val cliClient = ApksimCliClient()
     private val gradleRunner = GradleBuildRunner()
@@ -69,12 +83,16 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
         margin = JBUI.insets(6)
     }
 
-    private val isBusy = AtomicBoolean(false)
+    private val isBuilding = AtomicBoolean(false)
     private val isRefreshing = AtomicBoolean(false)
     private val isSyncingVariants = AtomicBoolean(false)
-    private val cancelRequested = AtomicBoolean(false)
-    private val activeProcess = AtomicReference<Process?>(null)
+    private val buildCancelRequested = AtomicBoolean(false)
+    private val activeBuildProcess = AtomicReference<Process?>(null)
+    private val runningSessions = CopyOnWriteArrayList<RunningSession>()
+    private val nextSessionId = AtomicInteger(1)
     private val resolvedExecutable = AtomicReference<Path?>(null)
+    @Volatile
+    private var apksimVersionLabel: String = ""
     @Volatile
     private var disposed = false
 
@@ -125,7 +143,7 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
             add(rightButtons, BorderLayout.EAST)
         }
 
-        // Row 3: Build & Run + Stop + Clear
+        // Row 3: Build & Run + Stop (handles build cancel or stopping 1/N simulators) + Clear
         val actionRow = JPanel(BorderLayout(4, 0)).apply {
             val leftButtons = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
                 add(runButton)
@@ -185,7 +203,7 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
             }
         }
         runButton.addActionListener { buildAndRun() }
-        stopButton.addActionListener { stopActiveProcess() }
+        stopButton.addActionListener { onStopButtonClicked() }
     }
 
     private fun updateRunButtonTooltip() {
@@ -198,8 +216,109 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
             else -> "assembleDebug"
         }
         val deviceLabel = device?.title ?: "selected device"
-        runButton.toolTipText = "Runs $taskLabel and launches the APK on $deviceLabel"
+        val runningCount = runningSessions.size
+        val extra = if (runningCount > 0) " (keeps $runningCount running simulator(s) open)" else ""
+        runButton.toolTipText = "Runs $taskLabel and launches on $deviceLabel$extra"
         variantCombo.toolTipText = variant?.let { "Task: ${it.gradleTask}" } ?: "Select a build variant"
+    }
+
+    private fun updateControlsAndStatus(overrideStatus: String? = null) {
+        runOnEdt {
+            val building = isBuilding.get()
+            val sessions = runningSessions.toList()
+
+            runButton.isEnabled = !building
+            when {
+                building -> {
+                    stopButton.text = "Cancel Build"
+                    stopButton.toolTipText = "Cancel the active Gradle build (running simulators stay open)"
+                    stopButton.isEnabled = true
+                }
+                sessions.isEmpty() -> {
+                    stopButton.text = "Stop"
+                    stopButton.toolTipText = "No running apksim simulator"
+                    stopButton.isEnabled = false
+                }
+                sessions.size == 1 -> {
+                    val only = sessions.first()
+                    stopButton.text = "Stop (1)"
+                    stopButton.toolTipText = "Stop ${only.shortLabel}"
+                    stopButton.isEnabled = true
+                }
+                else -> {
+                    stopButton.text = "Stop (${sessions.size}) ▾"
+                    stopButton.toolTipText = "Stop an individual simulator or stop all (${sessions.size} running)"
+                    stopButton.isEnabled = true
+                }
+            }
+
+            if (overrideStatus != null) {
+                statusLabel.text = overrideStatus
+            } else if (!building) {
+                val base = if (apksimVersionLabel.isNotBlank()) "Ready — $apksimVersionLabel" else "Ready"
+                statusLabel.text = when (sessions.size) {
+                    0 -> base
+                    1 -> "$base • 1 running (${sessions.first().device.title})"
+                    else -> "$base • ${sessions.size} simulators running"
+                }
+            }
+
+            updateRunButtonTooltip()
+        }
+    }
+
+    private fun onStopButtonClicked() {
+        if (isBuilding.get()) {
+            cancelActiveBuild()
+            return
+        }
+
+        val sessions = runningSessions.toList()
+        when (sessions.size) {
+            0 -> return
+            1 -> stopSession(sessions.first())
+            else -> {
+                val menu = JPopupMenu()
+                for (session in sessions) {
+                    val item = JMenuItem("Stop ${session.shortLabel}", AllIcons.Actions.Suspend)
+                    item.addActionListener { stopSession(session) }
+                    menu.add(item)
+                }
+                menu.addSeparator()
+                val stopAllItem = JMenuItem("Stop All (${sessions.size})", AllIcons.Actions.Cancel)
+                stopAllItem.addActionListener { sessions.forEach { stopSession(it) } }
+                menu.add(stopAllItem)
+                menu.show(stopButton, 0, stopButton.height)
+            }
+        }
+    }
+
+    private fun cancelActiveBuild() {
+        buildCancelRequested.set(true)
+        val buildProcess = activeBuildProcess.getAndSet(null)
+        if (buildProcess != null && buildProcess.isAlive) {
+            appendLog("Cancelling Gradle build...")
+            destroyProcessAsync(buildProcess)
+        }
+    }
+
+    private fun stopSession(session: RunningSession) {
+        if (!session.stopRequested.compareAndSet(false, true)) return
+        if (session.process.isAlive) {
+            appendLog("Stopping ${session.shortLabel}...")
+            destroyProcessAsync(session.process)
+        }
+    }
+
+    private fun destroyProcessAsync(process: Process) {
+        process.destroy()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            runCatching {
+                if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                }
+            }
+        }
     }
 
     private fun refreshVariantsFromFiles() {
@@ -266,7 +385,7 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                     runOnEdt {
                         updateVariantCombo(sorted, savedKey)
                         appendLog("Synced ${sorted.size} variant(s) from Gradle: ${sorted.joinToString(", ") { it.name }}")
-                        setStatus("Synced ${sorted.size} variant(s)")
+                        updateControlsAndStatus("Synced ${sorted.size} variant(s)")
                     }
                 }
             } catch (t: Throwable) {
@@ -318,10 +437,10 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                 outcome
                     .onSuccess { inventory ->
                         resolvedExecutable.set(inventory.executable)
+                        apksimVersionLabel = inventory.version ?: "apksim"
                         updateDeviceCombo(inventory.devices, settings.lastSelectedDeviceId)
 
-                        val versionInfo = inventory.version ?: "apksim"
-                        appendLog("Found $versionInfo at ${inventory.executable} (${inventory.resolutionSource})")
+                        appendLog("Found $apksimVersionLabel at ${inventory.executable} (${inventory.resolutionSource})")
                         val skinCount = inventory.devices.count { it.source == ApksimDeviceSource.SKIN }
                         val profileCount = inventory.devices.count { it.source == ApksimDeviceSource.PROFILE }
                         appendLog("Loaded ${inventory.devices.size} devices ($skinCount skins + $profileCount built-in profiles).")
@@ -332,7 +451,7 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                         }
                         inventory.warnings.forEach { appendLog("WARN: $it") }
 
-                        setStatus("Ready — $versionInfo")
+                        updateControlsAndStatus()
                     }
                     .onFailure { err ->
                         resolvedExecutable.set(null)
@@ -340,7 +459,7 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                             updateDeviceCombo(ApksimDevice.BUILT_IN_PROFILES, settings.lastSelectedDeviceId)
                         }
                         appendLog("ERROR: ${err.message ?: err::class.simpleName}")
-                        setStatus("apksim not found — check Settings")
+                        updateControlsAndStatus("apksim not found — check Settings")
                     }
             }
         }
@@ -393,25 +512,22 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
         }
         val projectDir = Paths.get(basePathStr)
 
-        if (!isBusy.compareAndSet(false, true)) return
-        cancelRequested.set(false)
+        if (!isBuilding.compareAndSet(false, true)) return
+        buildCancelRequested.set(false)
 
         val overridePath = settings.apksimExecutablePath
         val windowMode = settings.windowMode
         val extraArgs = settings.extraLaunchArgs
 
-        runOnEdt {
-            runButton.isEnabled = false
-            stopButton.isEnabled = true
-            setStatus("Building ($gradleTaskLabel)...")
-        }
+        updateControlsAndStatus("Building ($gradleTaskLabel)...")
 
         ApplicationManager.getApplication().executeOnPooledThread {
+            var launchedSession = false
             try {
                 // 1. Resolve apksim executable before spending time building.
                 val executable = resolveExecutableNow(overridePath)
-                if (cancelRequested.get()) {
-                    onCancelled()
+                if (buildCancelRequested.get()) {
+                    appendLog("Build cancelled by user.")
                     return@executeOnPooledThread
                 }
 
@@ -428,12 +544,12 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                     onNote = { note -> appendLog(note) },
                     onLine = { line -> appendLogRaw(line) }
                 )
-                activeProcess.set(buildProcess)
+                activeBuildProcess.set(buildProcess)
                 val buildExit = buildProcess.waitFor()
-                activeProcess.compareAndSet(buildProcess, null)
+                activeBuildProcess.compareAndSet(buildProcess, null)
 
-                if (cancelRequested.get()) {
-                    onCancelled()
+                if (buildCancelRequested.get()) {
+                    appendLog("Build cancelled by user.")
                     return@executeOnPooledThread
                 }
 
@@ -466,9 +582,12 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                     appendLog("Located APK: ${apk.toAbsolutePath()}")
                 }
 
-                // 4. Launch on apksim.
-                setStatus("Launching on ${selectedDevice.title}...")
-                appendLog("── Launching ${selectedVariant?.name ?: apk.fileName} on ${selectedDevice.displayName} ──")
+                // 4. Launch a new independent apksim instance (keeps any existing simulators running).
+                val sessionId = nextSessionId.getAndIncrement()
+                val variantLabel = selectedVariant?.name ?: apk.fileName.toString()
+                val tag = "[#$sessionId ${selectedDevice.title}]"
+
+                appendLog("── Launching #$sessionId: $variantLabel on ${selectedDevice.displayName} ──")
 
                 val runProcess = cliClient.startLaunch(
                     executable = executable,
@@ -477,37 +596,62 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
                     workingDir = gradleRoot,
                     windowMode = windowMode,
                     extraArgs = extraArgs,
-                    onCommandLine = { cmdLine -> appendLog("$ $cmdLine") },
-                    onLine = { line -> appendLogRaw(line) }
+                    ownerLabel = "$variantLabel (${selectedDevice.title})",
+                    threadName = "apksim-output-$sessionId",
+                    onCommandLine = { cmdLine -> appendLog("$tag $ $cmdLine") },
+                    onLine = { line -> appendLogRaw("$tag $line") }
                 )
-                activeProcess.set(runProcess)
-                val runExit = runProcess.waitFor()
-                activeProcess.compareAndSet(runProcess, null)
 
-                if (cancelRequested.get()) {
-                    onCancelled()
-                } else if (runExit == 0) {
-                    appendLog("apksim exited cleanly (code 0).")
-                    setStatus("Finished — ${selectedDevice.title}")
-                } else {
-                    appendLog("ERROR: apksim exited with code $runExit.")
-                    setStatus("apksim exited (code $runExit)")
-                }
+                val session = RunningSession(
+                    id = sessionId,
+                    device = selectedDevice,
+                    variantLabel = variantLabel,
+                    process = runProcess
+                )
+                runningSessions.add(session)
+                launchedSession = true
+
+                // Watch this simulator independently so the user can build & launch more right away.
+                watchSession(session)
             } catch (t: Throwable) {
-                if (cancelRequested.get()) {
-                    onCancelled()
+                if (buildCancelRequested.get()) {
+                    appendLog("Build cancelled by user.")
                 } else {
                     appendLog("ERROR: ${t.message ?: t::class.simpleName}")
                     setStatus("Failed — see log")
                 }
             } finally {
-                activeProcess.set(null)
-                isBusy.set(false)
-                runOnEdt {
-                    runButton.isEnabled = true
-                    stopButton.isEnabled = false
+                activeBuildProcess.set(null)
+                isBuilding.set(false)
+                if (launchedSession) {
+                    updateControlsAndStatus()
+                } else {
+                    // Keep any error status message visible while re-enabling Build & Run.
+                    runOnEdt {
+                        val preserved = statusLabel.text
+                        val targetStatus = when {
+                            buildCancelRequested.get() -> "Build cancelled"
+                            preserved.startsWith("Building (") -> null
+                            else -> preserved
+                        }
+                        updateControlsAndStatus(targetStatus)
+                    }
                 }
             }
+        }
+    }
+
+    private fun watchSession(session: RunningSession) {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val exitCode = runCatching { session.process.waitFor() }.getOrDefault(-1)
+            runningSessions.remove(session)
+
+            when {
+                session.stopRequested.get() -> appendLog("${session.shortLabel} stopped.")
+                exitCode == 0 -> appendLog("${session.shortLabel} exited cleanly (code 0).")
+                else -> appendLog("ERROR: ${session.shortLabel} exited with code $exitCode.")
+            }
+            updateControlsAndStatus()
         }
     }
 
@@ -515,27 +659,6 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
         val executable = cliClient.resolveExecutable(overridePath)
         resolvedExecutable.set(executable)
         return executable
-    }
-
-    private fun stopActiveProcess() {
-        cancelRequested.set(true)
-        val process = activeProcess.getAndSet(null)
-        if (process != null && process.isAlive) {
-            appendLog("Stopping active process...")
-            process.destroy()
-            ApplicationManager.getApplication().executeOnPooledThread {
-                runCatching {
-                    if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                        process.destroyForcibly()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun onCancelled() {
-        appendLog("Cancelled by user.")
-        setStatus("Cancelled")
     }
 
     private fun setStatus(text: String) {
@@ -578,9 +701,10 @@ class ApksimToolWindowPanel(private val project: Project) : JPanel(BorderLayout(
 
     override fun dispose() {
         disposed = true
-        val process = activeProcess.getAndSet(null)
-        if (process != null && process.isAlive && cancelRequested.get()) {
-            process.destroy()
+        // Leave already-launched apksim simulator windows open; only clean up a cancelled build.
+        val buildProcess = activeBuildProcess.getAndSet(null)
+        if (buildProcess != null && buildProcess.isAlive && buildCancelRequested.get()) {
+            buildProcess.destroy()
         }
     }
 
