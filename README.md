@@ -1,82 +1,87 @@
 # apksim Runner
 
-A minimal Android Studio / IntelliJ Platform plugin (Kotlin + Gradle) that integrates the local [`apksim`](https://github.com/aglose/apksim) CLI simulator directly inside Android Studio.
+Run Android apps directly on the local [`apksim`](https://github.com/aglose/apksim) simulator from inside Android Studio — with automatic build variant selection (flavors × build types) and support for running **multiple simulators at the same time**.
 
-## Features
+**[Download latest plugin `.zip`](https://github.com/aminshojaei13/apksim-runner/releases/latest)**
 
-- **Compact `apksim` Tool Window** (right sidebar):
-  - **Device** dropdown populated from `apksim skin list --json` plus built-in device profiles (`phone`, `foldable`, `tablet`, `desktop`, `tv`).
-  - **Variant** dropdown that automatically discovers all build variants (flavors × build types, e.g. `bazaarDebug`, `myketRelease`, `freeProdStaging`, or `debug`/`release`) from `build.gradle(.kts)` — remembered per project.
-  - **Sync from Gradle** button next to the Variant dropdown to query `./gradlew :<module>:tasks --group=build` for dynamic variants (e.g. from convention plugins or `build-logic`).
-  - **Refresh** button to reload the device list and build variants (and optionally inspect registered AVDs via `apksim avd list`).
-  - **Build & Run on apksim** button that builds the selected variant (`:<module>:assemble<Variant>`), finds the exact matching APK for that flavor/build type, and launches a new independent `apksim` simulator window — you can run multiple devices/variants simultaneously without stopping already-running simulators.
-  - **Stop** button: cancels an active Gradle build, stops the single running simulator directly, or opens a menu (`Stop (N) ▾`) when multiple simulators are open so you can stop one individually or **Stop All**.
-  - Live scrollable output/log console showing progress, commands, tagged per-simulator output (`[#1 Galaxy S25] ...`), and errors cleanly.
-- **Non-blocking execution**: all Gradle and `apksim` CLI calls run asynchronously off the EDT.
-- **Cross-platform executable lookup**: checks your explicit override first, then `PATH`, then well-known install locations including macOS Homebrew (`/opt/homebrew/bin/apksim`, `/usr/local/bin/apksim`), Linux (`~/.local/bin/apksim`, `/usr/local/bin/apksim`, Linuxbrew, Snap), and Windows (`%LOCALAPPDATA%\apksim\...`, Scoop, `Program Files`).
-- **Settings panel** (`Settings → Tools → apksim Runner`):
-  - Override the `apksim` binary path with a **Test / Detect** button.
-  - Optional Gradle task override (leave blank to use the selected build variant).
-  - Choose `--window` mode (`auto` passes `--window front` on macOS so the simulator window opens immediately instead of staying in the menu bar).
-  - Add optional extra `apksim` launch flags (e.g. `--appearance dark --fresh`).
+---
 
-## Prerequisites
+## Setup & Usage by OS
 
-- **Android Studio** 2024.2+ (Ladybug or newer) or compatible IntelliJ IDEA.
-- **[apksim](https://github.com/aglose/apksim)** installed locally, e.g. on macOS:
-  ```bash
-  brew install aglose/apksim/apksim
-  ```
-- **JDK 21+** (only required to build this plugin from source).
+> **Requires:** Android Studio 2024.2+ (Ladybug or newer) and `apksim` installed on your machine.
 
-## CLI Commands Used
+### macOS
 
-| Action | Command |
-| --- | --- |
-| Check version | `apksim --version` |
-| List device skins | `apksim skin list --json` |
-| List registered AVDs (optional) | `apksim avd list` |
-| Launch APK on a skin | `apksim --skin <NAME> [--window front] [extra args] <APP.apk>` |
-| Launch APK on a built-in profile | `apksim --device <NAME> [--window front] [extra args] <APP.apk>` |
+1. **Install `apksim`** (Apple Silicon Mac):
+   ```bash
+   brew install aglose/apksim/apksim
+   ```
+2. **Download** `apksim-runner-*.zip` from the [latest release](https://github.com/aminshojaei13/apksim-runner/releases/latest).
+3. **Install in Android Studio:**
+   `Android Studio → Settings… → Plugins → ⚙️ → Install Plugin from Disk…` → select the `.zip` → **OK** → restart if prompted.
+4. **Open the `apksim` tool window** from the right sidebar.
+   *(macOS auto-detects `/opt/homebrew/bin/apksim` and `/usr/local/bin/apksim` and opens the window directly with `--window front`.)*
+5. **Select a Device and Variant**, then click **Build & Run on apksim**.
 
-## Build the Plugin `.zip`
+---
 
-From the repository root:
+### Windows
+
+1. **Install `apksim`** (see [apksim Windows docs](https://github.com/aglose/apksim/blob/main/docs/windows.md) — `apksim.exe`, `apksim.cmd`, `apksim.bat`, or `apksim.ps1`) and add it to `PATH`, or place it in `%LOCALAPPDATA%\apksim\`.
+2. **Download** `apksim-runner-*.zip` from the [latest release](https://github.com/aminshojaei13/apksim-runner/releases/latest).
+3. **Install in Android Studio:**
+   `File → Settings… → Plugins → ⚙️ → Install Plugin from Disk…` → select the `.zip` → **OK** → restart if prompted.
+4. **Open the `apksim` tool window** from the right sidebar.
+   - If `apksim` isn't auto-detected, click the **⚙️** icon in the tool window (or `File → Settings → Tools → apksim Runner`), choose the executable path, and click **Test / Detect**.
+   - If you use the optional DEX interpreter on Windows, add `--engine art` in **Extra launch arguments**.
+5. **Select a Device and Variant**, then click **Build & Run on apksim**.
+
+---
+
+### Linux
+
+1. **Install `apksim`** (see [apksim docs](https://github.com/aglose/apksim)) and make sure it is executable on `PATH` (or in `~/.local/bin/apksim`, `/usr/local/bin/apksim`, `/usr/bin/apksim`, Linuxbrew, or Snap).
+2. **Download** `apksim-runner-*.zip` from the [latest release](https://github.com/aminshojaei13/apksim-runner/releases/latest).
+3. **Install in Android Studio:**
+   `File → Settings… → Plugins → ⚙️ → Install Plugin from Disk…` → select the `.zip` → **OK** → restart if prompted.
+4. **Open the `apksim` tool window** from the right sidebar.
+   - If `apksim` isn't auto-detected, click **⚙️** in the tool window to set the binary path manually.
+5. **Select a Device and Variant**, then click **Build & Run on apksim**.
+
+---
+
+## Quick Tips
+
+- **Flavors & Build Variants:** Variants are detected automatically from `build.gradle` / `build.gradle.kts` and remembered per project. If your project defines dynamic variants via convention plugins or `build-logic`, click the **Sync from Gradle** icon next to the Variant dropdown.
+- **Multiple Simulators:** Click **Build & Run on apksim** again on another device or variant to open additional simulators without stopping already-running ones. Each session has tagged logs (`[#1 Galaxy S25] ...`) and can be stopped individually or all at once via the **Stop** button.
+- **Settings (`Settings → Tools → apksim Runner`):** Override the `apksim` path, set an optional Gradle task override (leave blank to use the selected variant), change `--window` mode, or add extra flags (e.g. `--appearance dark --fresh`).
+
+## Troubleshooting
+
+- **`apksim not found`:** Set the exact path under **Settings → Tools → apksim Runner** and click **Test / Detect**.
+- **Flutter / React Native repos:** Projects with the Gradle wrapper inside `android/` are supported automatically.
+- **Build fails with no Java runtime:** If `JAVA_HOME` isn't set in your OS environment, the plugin falls back to Android Studio's bundled JDK automatically.
+
+## Build from Source
+
+Requires **JDK 21+**.
 
 ```bash
+# macOS / Linux
 ./gradlew buildPlugin
-```
 
-On Windows:
-
-```powershell
+# Windows
 .\gradlew.bat buildPlugin
-```
 
-The installable archive is generated under:
-
-```text
-build/distributions/apksim-runner-1.2.0.zip
-```
-
-To build faster against an existing local Android Studio installation (without downloading the IntelliJ Platform SDK):
-
-```bash
+# Faster local build using an installed Android Studio (skips SDK download)
 ./gradlew -PlocalIdePath="/Applications/Android Studio.app" buildPlugin
-```
 
-Run unit tests with:
-
-```bash
+# Run tests
 ./gradlew test
 ```
 
-## Install in Android Studio
+The installable archive is created under `build/distributions/apksim-runner-1.2.0.zip`.
 
-1. Download or copy `build/distributions/apksim-runner-<version>.zip`.
-2. Open Android Studio.
-3. Go to **Settings** (macOS: **Android Studio → Settings…**, Windows/Linux: **File → Settings…**) → **Plugins**.
-4. Click the **gear icon (⚙️)** at the top of the Plugins panel → **Install Plugin from Disk…**
-5. Select `apksim-runner-<version>.zip` and click **OK**.
-6. Restart Android Studio if prompted.
-7. Open the **apksim** Tool Window from the right sidebar. If `apksim` isn't auto-detected, click the gear icon inside the tool window (or go to **Settings → Tools → apksim Runner**) to set the path manually.
+---
+
+Built for [`apksim`](https://github.com/aglose/apksim) · Source: [aminshojaei13/apksim-runner](https://github.com/aminshojaei13/apksim-runner)
